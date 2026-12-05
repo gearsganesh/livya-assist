@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TASK_STATUSES } from '@shared';
 import { api } from '../api';
-import { useAuth } from '../auth';
+import { useAuth, isSuper } from '../auth';
 import { useT } from '../i18n';
-import { Field, Modal, Select, enumOptions, fmtDateTime, useAction } from '../components/ui';
+import { Field, Modal, Select, deleteRecord, enumOptions, fmtDateTime, useAction } from '../components/ui';
 
 export function Tasks() {
   const { t } = useT();
@@ -39,7 +39,7 @@ export function Tasks() {
       </div>
       <div className="card">
         <table className="tbl">
-          <thead><tr><th></th><th>Task</th><th>Case</th><th>Assignee</th><th>Due</th><th>Status</th></tr></thead>
+          <thead><tr><th></th><th>Task</th><th>Case</th><th>Assignee</th><th>Due</th><th>Status</th>{isSuper(user) && <th></th>}</tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
@@ -49,9 +49,10 @@ export function Tasks() {
                 <td className="small">{r.assigneeName || '—'}</td>
                 <td className={`small ${overdue(r.dueAt) && r.status !== 'DONE' ? 'error' : ''}`}>{fmtDateTime(r.dueAt)}</td>
                 <td><Select value={r.status} onChange={(v) => api(`/tasks/${r.id}`, { method: 'PATCH', body: { status: v } }).then(load)} options={enumOptions(TASK_STATUSES)} /></td>
+                {isSuper(user) && <td><button className="btn sm danger" onClick={() => deleteRecord(`/admin/task/${r.id}`, `task "${r.title}"`, load)}>Delete</button></td>}
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={6} className="empty">All clear.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={7} className="empty">All clear.</td></tr>}
           </tbody>
         </table>
       </div>

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { REFERRER_TYPES, fmtMoney, type ReferralReportRow, type Referrer } from '@shared';
 import { api } from '../api';
-import { useAuth, isManager } from '../auth';
+import { useAuth, isManager, isSuper } from '../auth';
 import { useT, label } from '../i18n';
-import { Field, Modal, Select, StageBadge, Stat, Tabs, enumOptions, fmtDate, useAction } from '../components/ui';
+import { Field, Modal, Select, StageBadge, Stat, Tabs, deleteRecord, enumOptions, fmtDate, useAction } from '../components/ui';
 
 const EMPTY = { name: '', type: 'DOCTOR', organization: '', specialty: '', city: '', country: '', phone: '', email: '', notes: '', centerId: '' };
 
@@ -98,7 +98,7 @@ export function Referrals() {
       {tab === 'report' && <ReferralReport members={rows} />}
 
       {edit && (
-        <Modal title={edit.id ? 'Edit member' : 'Add referral network member'} onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>{t('cancel')}</button><button className="btn primary" disabled={busy || !edit.name} onClick={save}>{t('save')}</button></>}>
+        <Modal title={edit.id ? 'Edit member' : 'Add referral network member'} onClose={() => setEdit(null)} footer={<>{edit.id && isSuper(user) && <button className="btn danger" onClick={() => deleteRecord(`/admin/referrer/${edit.id}`, `referral member ${edit.name}`, () => { setEdit(null); load(); })}>Delete</button>}<button className="btn" onClick={() => setEdit(null)}>{t('cancel')}</button><button className="btn primary" disabled={busy || !edit.name} onClick={save}>{t('save')}</button></>}>
           <div className="form-grid">
             <Field label="Name" full><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Dr. / organisation / coordinator name" /></Field>
             <Field label="Type"><Select value={edit.type} onChange={(v) => setEdit({ ...edit, type: v })} options={enumOptions(REFERRER_TYPES)} /></Field>

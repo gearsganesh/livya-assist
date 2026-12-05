@@ -96,3 +96,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export const useAuth = () => useContext(AuthContext);
 export const isStaff = (u: User | null) => !!u && ['SUPER_ADMIN', 'CENTER_MANAGER', 'COORDINATOR', 'CONCIERGE_AGENT'].includes(u.role);
 export const isManager = (u: User | null) => !!u && ['SUPER_ADMIN', 'CENTER_MANAGER'].includes(u.role);
+export const isSuper = (u: User | null) => !!u && u.role === 'SUPER_ADMIN';

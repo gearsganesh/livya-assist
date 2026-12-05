@@ -11,9 +11,10 @@ import {
   fmtMoney,
 } from '@shared';
 import { api, openDocument } from '../api';
-import { useAuth, isStaff, isManager } from '../auth';
+import { useAuth, isStaff, isManager, isSuper } from '../auth';
+import { InvoiceAdmin } from './Billing';
 import { useT, label } from '../i18n';
-import { Field, Modal, Select, StageBadge, StatusBadge, Tabs, enumOptions, fmtDate, fmtDateTime, useAction } from '../components/ui';
+import { Field, Modal, Select, StageBadge, StatusBadge, Tabs, deleteRecord, enumOptions, fmtDate, fmtDateTime, useAction } from '../components/ui';
 
 export function CaseDetail() {
   const { id } = useParams();
@@ -66,7 +67,10 @@ export function CaseDetail() {
             {c.centerName} · {c.hospitalName || 'No hospital yet'} · {t('coordinator')}: {c.coordinatorName || '—'}{staff && c.referrerName ? ` · Referred by ${c.referrerName}` : ''}
           </div>
         </div>
-        {(staff || hospital) && <StageActions c={c} onChange={load} />}
+        <div className="stack" style={{ alignItems: 'flex-end' }}>
+          {(staff || hospital) && <StageActions c={c} onChange={load} />}
+          {isSuper(user) && <CaseAdmin c={c} onChange={load} onDeleted={() => nav('/cases')} />}
+        </div>
       </div>
 
       {patient && <Journey stage={c.stage} />}
@@ -82,6 +86,33 @@ export function CaseDetail() {
       {tab === 'billing' && <BillingTab c={c} reload={load} />}
       {tab === 'messages' && <Messages caseId={c.id} />}
     </>
+  );
+}
+
+// --- Super Admin: move or delete the whole case ---------------------------------
+function CaseAdmin({ c, onChange, onDeleted }: { c: any; onChange: () => void; onDeleted: () => void }) {
+  const { t } = useT();
+  const [move, setMove] = useState<{ centerId: string; movePatient: boolean } | null>(null);
+  const [centers, setCenters] = useState<any[]>([]);
+  const { busy, error, run } = useAction();
+  useEffect(() => {
+    if (move) api('/centers').then(setCenters);
+  }, [!!move]);
+  return (
+    <div className="actions">
+      <button className="btn sm" onClick={() => setMove({ centerId: '', movePatient: true })}>Move center</button>
+      <button className="btn sm danger" onClick={() => deleteRecord(`/cases/${c.id}`, `case ${c.caseNo} with all its documents, quotations, appointments, concierge requests, invoices and messages`, onDeleted, 'DELETE')}>Delete case</button>
+      {move && (
+        <Modal title={`Move ${c.caseNo}`} onClose={() => setMove(null)} footer={<><button className="btn" onClick={() => setMove(null)}>{t('cancel')}</button><button className="btn primary" disabled={busy || !move.centerId} onClick={() => run(() => api(`/cases/${c.id}/move`, { body: { centerId: +move.centerId, movePatient: move.movePatient } })).then(() => { setMove(null); onChange(); })}>{t('save')}</button></>}>
+          <div className="form-grid">
+            <Field label="New center" full><Select value={move.centerId} onChange={(v) => setMove({ ...move, centerId: v })} placeholder="Select…" options={centers.filter((x) => x.id !== c.centerId).map((x) => ({ value: x.id, label: x.name }))} /></Field>
+            <Field label="Patient" full><label className="small"><input type="checkbox" checked={move.movePatient} onChange={(e) => setMove({ ...move, movePatient: e.target.checked })} /> Move the patient to the same center</label></Field>
+          </div>
+          <div className="small muted">The case number keeps its original center code.</div>
+          {error && <div className="error">{error}</div>}
+        </Modal>
+      )}
+    </div>
   );
 }
 
@@ -107,8 +138,11 @@ function StageActions({ c, onChange }: { c: any; onChange: () => void }) {
   const [note, setNote] = useState('');
   const [target, setTarget] = useState<string | null>(null);
   const { busy, error, run } = useAction();
+  const { user } = useAuth();
+  const [other, setOther] = useState('');
   const options: string[] = c.allowedNextStages;
-  if (!options.length) return null;
+  const anyStage = isSuper(user) ? [...PIPELINE_STAGES, 'CANCELLED'].filter((s) => s !== c.stage && !options.includes(s)) : [];
+  if (!options.length && !anyStage.length) return null;
   return (
     <div className="actions">
       {options.map((s) => (
@@ -116,6 +150,9 @@ function StageActions({ c, onChange }: { c: any; onChange: () => void }) {
           {t('moveTo')} {label(s)}
         </button>
       ))}
+      {anyStage.length > 0 && (
+        <Select value={other} onChange={(v) => { setOther(''); if (v) setTarget(v); }} placeholder="Override stage…" options={anyStage.map((s) => ({ value: s, label: label(s) }))} />
+      )}
       {target && (
         <Modal
           title={`${t('moveTo')} ${label(target)}`}
@@ -264,6 +301,8 @@ function Overview({ c, reload }: { c: any; reload: () => void }) {
 // --- Timeline ----------------------------------------------------------------
 function Timeline({ c, reload }: { c: any; reload: () => void }) {
   const { t } = useT();
+  const { user } = useAuth();
+  const superUser = isSuper(user);
   const [note, setNote] = useState('');
   return (
     <div className="card">
@@ -282,6 +321,7 @@ function Timeline({ c, reload }: { c: any; reload: () => void }) {
               {e.message}
               <div className="when">
                 {fmtDateTime(e.createdAt)} · {e.actorName || 'system'}
+                {superUser && <a href="#" className="muted" style={{ marginInlineStart: 8 }} onClick={(ev) => { ev.preventDefault(); deleteRecord(`/admin/event/${e.id}`, 'this timeline entry', reload); }}>delete</a>}
               </div>
             </div>
           </li>
@@ -423,6 +463,7 @@ function Quotations({ c, reload }: { c: any; reload: () => void }) {
             <div className="row">
               <b style={{ fontSize: 18 }}>{fmtMoney(q.amount, q.currency)}</b>
               <StatusBadge status={q.status} />
+              {isSuper(user) && <button className="btn sm danger" onClick={() => deleteRecord(`/admin/quotation/${q.id}`, `quotation ${q.reference || ''} from ${q.hospitalName}`, reload)}>Delete</button>}
               {canDecide && q.status === 'SENT' && (
                 <>
                   <button className="btn sm primary" onClick={() => api(`/cases/${c.id}/quotations/${q.id}`, { method: 'PATCH', body: { status: 'ACCEPTED' } }).then(reload)}>Accept</button>
@@ -507,9 +548,12 @@ function Appointments({ c, reload }: { c: any; reload: () => void }) {
               <td>{a.doctor}{a.location ? <div className="small muted">{a.location}</div> : null}</td>
               <td><StatusBadge status={a.status} /></td>
               <td>
-                {canEdit && (
-                  <Select value={a.status} onChange={(v) => api(`/cases/${c.id}/appointments/${a.id}`, { method: 'PATCH', body: { status: v } }).then(reload)} options={enumOptions(APPOINTMENT_STATUSES)} />
-                )}
+                <div className="row" style={{ gap: 4 }}>
+                  {canEdit && (
+                    <Select value={a.status} onChange={(v) => api(`/cases/${c.id}/appointments/${a.id}`, { method: 'PATCH', body: { status: v } }).then(reload)} options={enumOptions(APPOINTMENT_STATUSES)} />
+                  )}
+                  {isSuper(user) && <button className="btn sm danger" onClick={() => deleteRecord(`/admin/appointment/${a.id}`, `appointment "${a.title}"`, reload)}>Delete</button>}
+                </div>
               </td>
             </tr>
           ))}
@@ -677,11 +721,14 @@ function ConciergeTab({ c, reload }: { c: any; reload: () => void }) {
               <td className="num">{fmtMoney(r.price, r.currency)}</td>
               {staff && <td className="num small muted">{r.price && r.cost != null ? fmtMoney(r.price - r.cost, r.currency) : '—'}</td>}
               <td>
-                {staff ? (
-                  <Select value={r.status} onChange={(v) => api(`/concierge/${r.id}`, { method: 'PATCH', body: { status: v } }).then(reload)} options={enumOptions(CONCIERGE_STATUSES)} />
-                ) : (
-                  <StatusBadge status={r.status} />
-                )}
+                <div className="row" style={{ gap: 4 }}>
+                  {staff ? (
+                    <Select value={r.status} onChange={(v) => api(`/concierge/${r.id}`, { method: 'PATCH', body: { status: v } }).then(reload)} options={enumOptions(CONCIERGE_STATUSES)} />
+                  ) : (
+                    <StatusBadge status={r.status} />
+                  )}
+                  {isSuper(user) && <button className="btn sm danger" onClick={() => deleteRecord(`/admin/concierge/${r.id}`, `concierge request "${r.title}"`, reload)}>Delete</button>}
+                </div>
               </td>
             </tr>
           ))}
@@ -726,7 +773,12 @@ function BillingTab({ c, reload }: { c: any; reload: () => void }) {
               <td className="num"><b>{fmtMoney(i.amount, i.currency)}</b></td>
               <td className="num">{fmtMoney(i.paidAmount, i.currency)}</td>
               <td><StatusBadge status={i.status} /></td>
-              <td>{canBill && ['DUE', 'PARTIAL'].includes(i.status) && <button className="btn sm" onClick={() => setPay({ id: i.id, amount: String(i.amount - i.paidAmount) })}>Record payment</button>}</td>
+              <td>
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                  {canBill && ['DUE', 'PARTIAL'].includes(i.status) && <button className="btn sm" onClick={() => setPay({ id: i.id, amount: String(i.amount - i.paidAmount) })}>Record payment</button>}
+                  {isSuper(user) && <InvoiceAdmin inv={i} onDone={reload} />}
+                </div>
+              </td>
             </tr>
           ))}
           {c.invoices.length === 0 && <tr><td colSpan={9} className="empty">No invoices.</td></tr>}
@@ -761,7 +813,10 @@ export function Messages({ caseId }: { caseId: number }) {
       <div className="chat" ref={box}>
         {msgs.map((m) => (
           <div key={m.id} className={`msg ${m.senderId === user?.id ? 'me' : ''}`}>
-            <div className="who">{m.senderName} · {label(m.senderRole)} · {fmtDateTime(m.createdAt)}</div>
+            <div className="who">
+              {m.senderName} · {label(m.senderRole)} · {fmtDateTime(m.createdAt)}
+              {isSuper(user) && <a href="#" style={{ marginInlineStart: 8 }} onClick={(e) => { e.preventDefault(); deleteRecord(`/admin/message/${m.id}`, 'this message', load); }}>delete</a>}
+            </div>
             <div style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>
           </div>
         ))}
