@@ -225,9 +225,20 @@ route('PATCH', '/vendors/:id', async ({ params, body }) =>
 // Users (application profiles) ---------------------------------------------------
 route('GET', '/users', async ({ me }) => {
   requireRole(me, [...MANAGERS, 'COORDINATOR']);
-  const rows = await q<any[]>(supabase.from('profiles').select('id, name, email, role, center_id, hospital_id, patient_id, phone, locale, active, created_at, auth_user_id, center:centers(name), hospital:hospitals(name)'));
+  const [rows, logins] = await Promise.all([
+    q<any[]>(supabase.from('profiles').select('id, name, email, role, center_id, hospital_id, patient_id, phone, locale, active, created_at, auth_user_id, center:centers(name), hospital:hospitals(name)')),
+    me.role === 'SUPER_ADMIN' ? rpc<any[]>('admin_user_logins') : Promise.resolve([] as any[]),
+  ]);
+  const byProfile = new Map((logins || []).map((l: any) => [l.profile_id, l]));
   return rows
-    .map(({ center, hospital, auth_user_id, ...r }) => ({ ...camel(r), centerName: center?.name ?? null, hospitalName: hospital?.name ?? null, hasSignedIn: auth_user_id ? 1 : 0 }))
+    .map(({ center, hospital, auth_user_id, ...r }) => ({
+      ...camel(r),
+      centerName: center?.name ?? null,
+      hospitalName: hospital?.name ?? null,
+      hasSignedIn: auth_user_id ? 1 : 0,
+      lastSignInAt: byProfile.get(r.id)?.last_sign_in_at ?? null,
+      sessions: byProfile.get(r.id)?.sessions ?? null,
+    }))
     .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
 });
 const saveUser = async (body: any, id?: number) => {
@@ -238,6 +249,16 @@ const saveUser = async (body: any, id?: number) => {
 };
 route('POST', '/users', async ({ body }) => saveUser(body));
 route('PATCH', '/users/:id', async ({ params, body }) => saveUser(body, +params.id));
+// Super Admin login controls
+route('POST', '/users/:id/sign-out', async ({ params }) => ({ sessions: await rpc<number>('admin_sign_out_user', { p_profile: +params.id }) }));
+route('POST', '/users/:id/active', async ({ params, body }) => {
+  await rpc('admin_set_user_active', { p_profile: +params.id, p_active: !!bool(body.active) });
+  return { ok: true };
+});
+route('DELETE', '/users/:id', async ({ params }) => {
+  await rpc('admin_delete_user', { p_profile: +params.id });
+  return { ok: true };
+});
 
 // Patients ------------------------------------------------------------------------
 const PATIENT_FIELDS = ['name', 'nationality', 'residenceCountry', 'city', 'phone', 'email', 'dob', 'gender', 'preferredLanguage', 'emergencyContact'];
@@ -276,10 +297,21 @@ route('POST', '/patients', async ({ me, body }) => {
   if (bool(body.appAccess) && p.email) await rpc('grant_patient_access', { p_patient: p.id });
   return camel(p);
 });
-route('PATCH', '/patients/:id', async ({ params, body }) => {
-  const p = await q<any>(supabase.from('patients').update(pick(body, PATIENT_FIELDS)).eq('id', +params.id).select().single());
+route('PATCH', '/patients/:id', async ({ params, body, me }) => {
+  const row: any = pick(body, PATIENT_FIELDS);
+  if (me.role === 'SUPER_ADMIN' && body.centerId) row.center_id = +body.centerId;
+  const p = await q<any>(supabase.from('patients').update(row).eq('id', +params.id).select().single());
   if (bool(body.appAccess) && p.email) await rpc('grant_patient_access', { p_patient: p.id });
   return camel(p);
+});
+
+/** Remove files left behind by a Super Admin delete (rows are already gone). */
+async function removeFiles(paths: string[] | null) {
+  if (paths?.length) await supabase.storage.from(DOCUMENT_BUCKET).remove(paths);
+}
+route('DELETE', '/patients/:id', async ({ params }) => {
+  await removeFiles(await rpc<string[]>('admin_delete_patient', { p_patient: +params.id }));
+  return { ok: true };
 });
 
 // Cases -----------------------------------------------------------------------------
@@ -335,6 +367,14 @@ route('PATCH', '/cases/:id', async ({ params, body, me }) => {
   if (Object.keys(patch).length) await q(supabase.from('cases').update(patch).eq('id', id).select('id').single());
   if (body.notes !== undefined) await q(supabase.from('case_private').upsert({ case_id: id, notes: body.notes || null }).select('case_id'));
   return loadCase(id);
+});
+route('DELETE', '/cases/:id', async ({ params }) => {
+  await removeFiles(await rpc<string[]>('admin_delete_case', { p_case: +params.id }));
+  return { ok: true };
+});
+route('POST', '/cases/:id/move', async ({ params, body }) => {
+  await rpc('admin_move_case', { p_case: +params.id, p_center: +body.centerId, p_move_patient: !!bool(body.movePatient) });
+  return loadCase(+params.id);
 });
 route('POST', '/cases/:id/stage', async ({ params, body }) => {
   await rpc('transition_case', { p_case: +params.id, p_stage: body.stage, p_note: body.note || null });
@@ -467,6 +507,23 @@ route('POST', '/billing/invoices/:id/payments', async ({ params, body }) => {
   return shapeInvoice(await q(supabase.from('invoices').select(INVOICE_SELECT).eq('id', +params.id).single()));
 });
 route('GET', '/billing/commission-slabs', async () => rpc('commission_slabs'));
+route('POST', '/billing/invoices/:id/void', async ({ params, body }) => {
+  await rpc('admin_void_invoice', { p_invoice: +params.id, p_reason: body.reason || null });
+  return shapeInvoice(await q(supabase.from('invoices').select(INVOICE_SELECT).eq('id', +params.id).single()));
+});
+
+// Super Admin: delete single records and read the audit log ----------------------------------
+const ADMIN_ENTITIES = ['quotation', 'appointment', 'concierge', 'invoice', 'task', 'message', 'event', 'center', 'hospital', 'vendor', 'referrer'];
+route('DELETE', '/admin/:entity/:id', async ({ params, me }) => {
+  requireRole(me, ['SUPER_ADMIN']);
+  if (!ADMIN_ENTITIES.includes(params.entity)) fail(400, 'Unknown record type');
+  await rpc('admin_delete', { p_entity: params.entity, p_id: +params.id });
+  return { ok: true };
+});
+route('GET', '/admin/audit', async ({ me }) => {
+  requireRole(me, ['SUPER_ADMIN']);
+  return camelAll(await q(supabase.from('admin_audit').select('*').order('created_at', { ascending: false }).limit(500)));
+});
 
 // Tasks -----------------------------------------------------------------------------------
 const loadTasks = async (filter?: (qb: any) => any) => {

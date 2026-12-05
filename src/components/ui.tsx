@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import type { CaseStage } from '@shared';
 import { label } from '../i18n';
+import { api } from '../api';
 
 export function Badge({ children, tone = '' }: { children: ReactNode; tone?: '' | 'brand' | 'ok' | 'warn' | 'info' | 'danger' | 'muted' }) {
   return <span className={`badge ${tone}`}>{children}</span>;
@@ -110,4 +111,22 @@ export function useAction() {
     }
   };
   return { busy, error, run, setError };
+}
+
+/** Confirm a destructive action. With `typed`, the person must type that word (for whole-case / patient purges). */
+export function confirmDanger(message: string, typed?: string) {
+  if (!typed) return window.confirm(message);
+  const v = window.prompt(`${message}\n\nType ${typed} to confirm.`);
+  return (v || '').trim().toUpperCase() === typed.toUpperCase();
+}
+
+/** Super Admin delete of one record: confirm, call the API, then refresh (errors are shown in an alert). */
+export async function deleteRecord(path: string, what: string, after: () => void, typed?: string) {
+  if (!confirmDanger(`Delete ${what}? This cannot be undone.`, typed)) return;
+  try {
+    await api(path, { method: 'DELETE' });
+    after();
+  } catch (e: any) {
+    alert(e.message || String(e));
+  }
 }

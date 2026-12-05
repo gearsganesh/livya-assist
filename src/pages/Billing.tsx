@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { INVOICE_STATUSES, INVOICE_TYPES, fmtMoney, type Invoice } from '@shared';
 import { api } from '../api';
-import { useAuth, isStaff, isManager } from '../auth';
+import { useAuth, isStaff, isManager, isSuper } from '../auth';
 import { useT } from '../i18n';
-import { Field, Modal, Select, Stat, StatusBadge, enumOptions, fmtDate, useAction } from '../components/ui';
+import { Field, Modal, Select, Stat, StatusBadge, deleteRecord, enumOptions, fmtDate, useAction } from '../components/ui';
 
 export function Billing() {
   const { t } = useT();
@@ -85,7 +85,12 @@ export function Billing() {
                 <td className="num">{fmtMoney(i.paidAmount, i.currency)}</td>
                 <td className="small">{fmtDate(i.dueDate)}</td>
                 <td><StatusBadge status={i.status} /></td>
-                <td>{staff && canPay && ['DUE', 'PARTIAL'].includes(i.status) && <button className="btn sm" onClick={() => setPay({ inv: i, amount: String(i.amount - i.paidAmount) })}>Record payment</button>}</td>
+                <td>
+                  <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                    {staff && canPay && ['DUE', 'PARTIAL'].includes(i.status) && <button className="btn sm" onClick={() => setPay({ inv: i, amount: String(i.amount - i.paidAmount) })}>Record payment</button>}
+                    {isSuper(user) && <InvoiceAdmin inv={i} onDone={load} />}
+                  </div>
+                </td>
               </tr>
             ))}
             {rows.length === 0 && <tr><td colSpan={11} className="empty">No invoices.</td></tr>}
@@ -97,6 +102,26 @@ export function Billing() {
           <Field label="Amount received"><input type="number" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></Field>
         </Modal>
       )}
+    </>
+  );
+}
+
+/** Super Admin: void (keeps the record, stops it counting) or delete an invoice. */
+export function InvoiceAdmin({ inv, onDone }: { inv: { id: number; invoiceNo: string; status: string }; onDone: () => void }) {
+  const voidIt = async () => {
+    const reason = window.prompt(`Void ${inv.invoiceNo}? It stays on record but no longer counts as billed. Reason (optional):`);
+    if (reason === null) return;
+    try {
+      await api(`/billing/invoices/${inv.id}/void`, { body: { reason } });
+      onDone();
+    } catch (e: any) {
+      alert(e.message || String(e));
+    }
+  };
+  return (
+    <>
+      {inv.status !== 'VOID' && <button className="btn sm" onClick={voidIt}>Void</button>}
+      <button className="btn sm danger" onClick={() => deleteRecord(`/admin/invoice/${inv.id}`, `invoice ${inv.invoiceNo}`, onDone)}>Delete</button>
     </>
   );
 }
