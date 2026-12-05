@@ -3,10 +3,5 @@
   "buildCommand": "npm run build",
   "installCommand": "npm install",
   "outputDirectory": "dist",
-  "rewrites": [
-    {
-      "source": "/",
-      "destination": "/presentation.html"
-    }
-  ]
+  "rewrites": [{ "source": "/((?!assets/|icons/|sw\.js|manifest\.webmanifest).*)", "destination": "/index.html" }]
 }

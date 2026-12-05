@@ -1,15 +1,21 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#6f1315">
-  <meta http-equiv="refresh" content="0;url=/presentation.html">
-  <link rel="canonical" href="https://assist.livyagcc.com/presentation.html">
-  <title>LIVYA | Patient Coordination &amp; Concierge</title>
-  <script>window.location.replace("/presentation.html"+window.location.search+window.location.hash);</script>
-</head>
-<body>
-  <p>Opening LIVYA… <a href="/presentation.html">Continue to LIVYA</a></p>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#6f1315" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="LIVYA" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/livya-icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/livya-icon.png" />
+    <title>LIVYA | Patient Coordination &amp; Concierge</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    </script>
+  </body>
 </html>
